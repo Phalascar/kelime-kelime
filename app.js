@@ -74,7 +74,7 @@ const KAYIT = () => V['b_' + K.fp] || {};
 async function parmak(buf) { try { const h = await crypto.subtle.digest('SHA-1', buf.slice(0, 400000)); return [...new Uint8Array(h)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('') + buf.byteLength.toString(36); } catch { return 'b' + buf.byteLength.toString(36); } }
 const adTemizle = a => { let s = a.replace(/\.(pdf|txt)$/i, '').replace(/_/g, ' ').replace(/\s*\(pdf\)|\s*-\s*libgen[.\w]*/gi, '').replace(/\s+/g, ' ').trim(); return s.length > 70 ? s.slice(0, 68).replace(/\s\S*$/, '') + '…' : s; };
 async function dosyaAl(f) {
-  if (!f) return; git('oku'); $('#metin').innerHTML = bekle('Kitap açılıyor'); $('#oad').textContent = '';
+  if (!f) return; git('oku'); mesaj(bekle('Kitap açılıyor')); $('#oad').textContent = '';
   try {
     const buf = await f.arrayBuffer(), bas = new Uint8Array(buf.slice(0, 5)); const pdf = String.fromCharCode(...bas) === '%PDF-';
     if (!pdf && !/\.txt$/i.test(f.name)) throw Error('Bu dosya PDF ya da TXT değil.');
@@ -82,18 +82,18 @@ async function dosyaAl(f) {
     const kayit = { fp, ad, tur: pdf ? 'pdf' : 'txt', dosya: new Blob([buf], { type: pdf ? 'application/pdf' : 'text/plain' }) };
     if (await yaz_('kitap', fp, kayit)) navigator.storage?.persist?.().catch(() => { }); else tost('Kitap bu oturum için açıldı, telefonda saklanamadı.');
     await kitapAc(fp, kayit);
-  } catch (e) { $('#metin').innerHTML = `<div class="bekle"><div><p>${esc(e?.name === 'PasswordException' ? 'Bu PDF şifreli, açılamadı.' : e?.message || 'Kitap açılamadı.')}</p><p style="margin-top:14px"><button class="dugme sari" data-dosya>Başka dosya seç</button></p></div></div>`; K = null; }
+  } catch (e) { mesaj(`<div class="bekle"><div><p>${esc(e?.name === 'PasswordException' ? 'Bu PDF şifreli, açılamadı.' : e?.message || 'Kitap açılamadı.')}</p><p style="margin-top:14px"><button class="dugme sari" data-dosya>Başka dosya seç</button></p></div></div>`); K = null; }
 }
 const bekle = m => `<div class="bekle"><span class="don"></span><span>${esc(m)}</span></div>`;
 async function kitapAc(fp, kayit, konum) {
   git('oku'); if (K?.fp !== fp) {
-    $('#metin').innerHTML = bekle('Kitap açılıyor'); kayit ??= await oku_('kitap', fp); if (!kayit) { tost('Bu kitabın dosyası bu cihazda yok. Dosyayı yeniden seç.', 'Seç', () => $('#dosya').click()); git('kitap'); K = null; return; }
+    mesaj(bekle('Kitap açılıyor')); kayit ??= await oku_('kitap', fp); if (!kayit) { tost('Bu kitabın dosyası bu cihazda yok. Dosyayı yeniden seç.', 'Seç', () => $('#dosya').click()); git('kitap'); K = null; return; }
     if (K?.pdf) K.pdf.destroy?.(); const buf = await kayit.dosya.arrayBuffer(); const y = { fp, ad: kayit.ad, tur: kayit.tur, stil: {}, adlar: new Set() };
     if (y.tur === 'pdf') { const L = await pdfjs(); y.pdf = await L.getDocument({ data: buf, isEvalSupported: false, verbosity: 0 }).promise; y.n = y.pdf.numPages; }
     else { const P = new TextDecoder().decode(buf).replace(/\r/g, '').split(/\n\s*\n/).map(x => x.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean); y.say = []; let g = [], u = 0; for (const p of P) { g.push({ t: p.length < 60 && !/[.,;:]$/.test(p) ? 'h' : 'p', r: [[p, '']] }); u += p.length; if (u > 1800) { y.say.push(g); g = []; u = 0; } } if (g.length) y.say.push(g); y.n = y.say.length || 1; }
-    K = y; kaydet('b_' + fp, { ad: y.ad, n: y.n, son: Date.now() });
+    y.hazir = new Set(); for (const a of await anahtarlar('sayfa')) { const [f, s, n] = String(a).split(':'); if (f === fp && +s === SURUM) y.hazir.add(+n); } y.ocr = V['b_' + fp]?.ocr || 0; K = y; kaydet('b_' + fp, { ad: y.ad, n: y.n, son: Date.now() });
   }
-  const k = konum || KAYIT(); await goster(k.s || 1, k.p || 0, k.o || 0);
+  const k = konum || KAYIT(); await goster(k.s || 1, konum || { tam: k.tam, hr: k.hr, ek: k.ek, et: k.et });
 }
 
 /* ---------- sayfa metni ---------- */
@@ -134,41 +134,98 @@ async function cikar(k, n) {
   s.cleanup?.(); return R;
 }
 
-/* ---------- okuma ekranı ---------- */
-const oku = $('#oku'), met = $('#metin'); let nesil = 0, ekliyor = false, bitti = false, gozcu;
+/* ---------- okuma ekranı: sayfa sayfa ----------
+   Kitabın her sayfası bir yapraktır; ekrana sığmayan yaprak yana doğru ekranlara bölünür.
+   Konum yaprağın kaçıncı harfinde olduğunla saklanır, yazı boyu ya da ekran değişse de yer kaybolmaz. */
+const oku = $('#oku'), pen = $('#pencere'), met = $('#metin'); let nesil = 0, yap = 1, ekran = 0, ekranlar = 1, EN = 0, dugum = [], simdi = { s: 1, hr: 0, ek: 0, et: 1 }, konT, tamSayfa = 1, devamVar = false, sonraEk = null, yuklu = 0;
 const blokHtml = b => b.t === 'g' ? `<img alt="Kitaptaki görsel" src="${URL.createObjectURL(b.img)}">` : `<${b.t === 'h' ? 'h3' : 'p'}${b.k ? ' class="k"' : ''}>${b.r.map(([t, s]) => { let x = esc(t); if (s.includes('i')) x = `<i>${x}</i>`; if (s.includes('b') && b.t !== 'h') x = `<b>${x}</b>`; return x; }).join('')}</${b.t === 'h' ? 'h3' : 'p'}>`;
 const sayfaAd = (n, y) => { const bas = (y?.bas || '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()); return `Sayfa ${n}${y?.no && Number(y.no) !== n ? ` (kitapta ${esc(y.no)})` : ''}${bas ? ' · ' + esc(bas) : ''}`; };
-async function bolumYap(n) { const y = await sayfa(n), d = document.createElement('section'); d.className = 'sy'; d.dataset.n = n; d.innerHTML = `<div class="no"><button data-asil="${n}">${sayfaAd(n, y)}</button></div>` + (y.hata ? `<p class="kucuk" style="font-family:var(--ui)">Bu sayfanın yazısı tanınamadı, resmi gösteriliyor. <button class="dugme bos" style="margin-top:8px" data-tekrar="${n}">Yeniden dene</button></p>` : '') + (y.bl.length ? y.bl.map(blokHtml).join('') : '<p class="kucuk" style="text-align:center;font-family:var(--ui)">Bu sayfa boş.</p>'); return d; }
-async function goster(n, p = 0, o = 0) {
-  const g = ++nesil; n = Math.min(K.n, Math.max(1, n)); bitti = false; ekliyor = true; met.innerHTML = bekle(K.tur === 'pdf' && !ocrW ? 'Sayfa hazırlanıyor. Taranmış kitaplarda ilk sayfa biraz sürebilir.' : 'Sayfa hazırlanıyor'); oku.scrollTop = 0; ustYaz(n);
-  let d; try { await sozYukle().catch(() => tost('Sözlük yüklenemedi. Bağlantını kontrol et.')); d = await bolumYap(n); } catch (e) { if (g !== nesil) return; ekliyor = false; met.innerHTML = `<div class="bekle"><div><p>Bu sayfa hazırlanamadı. ${esc(e?.message || '')}</p><p style="margin-top:14px"><button class="dugme sari" data-tekrar="${n}">Yeniden dene</button></p></div></div>`; return; }
-  if (g !== nesil) return; met.innerHTML = ''; if (n > 1) met.insertAdjacentHTML('beforeend', `<p style="text-align:center;margin-top:14px"><button class="dugme bos" style="font-family:var(--ui);font-size:15px" data-onceki>Önceki sayfa</button></p>`);
-  met.append(d); met.insertAdjacentHTML('beforeend', `<div id="sonu"></div>`); ekliyor = false;
-  const h = $$('p,h3,img', d)[p]; if (h && (p || o)) oku.scrollTop = h.offsetTop + h.offsetHeight * o - 12; else oku.scrollTop = 0;
-  isaretle(); konum(true); doldur();
+const duzMetin = b => b.r.map(x => x[0]).join('');
+/* Sayfanın ilk paragrafı küçük harfle başlıyorsa önceki sayfadan sürüyordur: başladığı sayfada tamamlanır.
+   Yalnız önceki sayfada gerçekten görüldüyse burada yinelenmez (tam = 0); sayfa doğrudan açılınca baştan sona tam gösterilir. */
+const devami = y => y && y.bl.length > 1 && y.bl[0].t === 'p' && /^[“"‘'(]?[a-zà-ÿ]/.test(duzMetin(y.bl[0]).trim()) ? y.bl[0] : null;
+function bagla(a, b) { // yarım paragraf + devamı
+  const R = a.r.map(x => [...x]), N = b.r.map(x => [...x]), e = R.at(-1), m = e[0].match(/([A-Za-zÀ-ÿ’']+)[-­]\s*$/), n = N[0][0].match(/^\s*([a-zà-ÿ’']+)/), bil = w => !!bul(w, var_mi)?.kok; N[0][0] = N[0][0].trimStart();
+  if (m && n) e[0] = e[0].replace(/[-­]\s*$/, !bil(m[1] + n[1]) && bil(m[1]) && bil(n[1]) && m[1].length > 2 ? '-' : ''); else e[0] = e[0].trimEnd() + (/[—–]\s*$/.test(e[0]) ? '' : ' ');
+  return { ...a, r: [...R, ...N] };
 }
-async function doldur() { // aşağı doğru devam eder
-  if (ekliyor || !K) return; const g = nesil, son = $$('.sy', met).at(-1); if (!son) return; const n = +son.dataset.n + 1; if (n > K.n) { if (!bitti) { bitti = true; $('#sonu').innerHTML = `<div class="bekle">Kitabın sonuna geldin.</div>`; } return; }
-  if (oku.scrollHeight - oku.scrollTop - oku.clientHeight > oku.clientHeight * 1.6) return onden(n); ekliyor = true; $('#sonu').innerHTML = bekle(`Sayfa ${n} hazırlanıyor`);
-  try { const d = await bolumYap(n); if (g !== nesil) return; $('#sonu').before(d); $('#sonu').innerHTML = ''; ekliyor = false; isaretle(d); doldur(); } catch { if (g !== nesil) return; ekliyor = false; $('#sonu').innerHTML = `<p style="text-align:center"><button class="dugme bos" data-devam>Sayfa ${n} yüklenemedi, yeniden dene</button></p>`; }
+function yaprakBlok(y, sonra, tam) {
+  const L = !tam && devami(y) ? y.bl.slice(1) : y.bl.slice(), d = devami(sonra); if (!d) return L;
+  const s = L.at(-1); if (s?.t === 'p' && !/[.!?:…][”"’')\]]*\s*$/.test(duzMetin(s))) L[L.length - 1] = bagla(s, d); else L.push(d); return L;
 }
-let ondenG = 0; async function onden(n) { if (ondenG === nesil) return; ondenG = nesil; const g = nesil, k = K; for (let i = n; i < n + (K.tur === 'pdf' ? 6 : 0) && i <= k.n; i++) { if (g !== nesil || k !== K || document.hidden) break; try { await sayfa(i); } catch { break; } } if (ondenG === g) ondenG = 0; }
-async function oncekiEkle() { const b = $('[data-onceki]', met), ilk = $('.sy', met), n = +ilk.dataset.n - 1; if (n < 1) return; b.textContent = 'Hazırlanıyor…'; b.disabled = true; const g = nesil; try { const d = await bolumYap(n); if (g !== nesil) return; const h = oku.scrollHeight, t = oku.scrollTop; ilk.before(d); b.textContent = 'Önceki sayfa'; b.disabled = false; if (n === 1) b.parentNode.remove(); oku.scrollTop = t + oku.scrollHeight - h; isaretle(d); oku.scrollBy({ top: -oku.clientHeight * .6, behavior: 'smooth' }); } catch { b.textContent = 'Önceki sayfa'; b.disabled = false; tost('Önceki sayfa hazırlanamadı.'); } }
-let simdi = { s: 1, p: 0, o: 0 }, konT;
-function konum(hemen) {
-  if (!K) return; const y = oku.scrollTop + 60; let s = null; for (const d of $$('.sy', met)) { if (d.offsetTop <= y) s = d; else break; } s ??= $('.sy', met); if (!s) return;
-  const L = $$('p,h3,img', s); let p = 0; for (let i = 0; i < L.length; i++) if (L[i].offsetTop <= oku.scrollTop + 14) p = i; const e = L[p]; simdi = { s: +s.dataset.n, p, o: e ? Math.min(1, Math.max(0, (oku.scrollTop + 12 - e.offsetTop) / (e.offsetHeight || 1))) : 0 };
-  ustYaz(simdi.s); clearTimeout(konT); konT = setTimeout(() => { if (K) kaydet('b_' + K.fp, { ad: K.ad, n: K.n, ...simdi, o: Math.round(simdi.o * 100) / 100, son: Date.now() }); }, hemen ? 400 : 1500);
-}
+const yaprakHtml = (n, y, sonra, tam) => { const L = yaprakBlok(y, sonra, tam); return `<section class="sy" data-n="${n}"><div class="no"><button data-asil="${n}">${sayfaAd(n, y)}</button></div>` + (y.hata ? `<p class="kucuk" style="font-family:var(--ui)">Bu sayfanın yazısı tanınamadı, resmi gösteriliyor. <button class="dugme bos" style="margin-top:8px" data-tekrar="${n}">Yeniden dene</button></p>` : '') + (L.length ? L.map(blokHtml).join('') : '<p class="kucuk" style="text-align:center;font-family:var(--ui)">Bu sayfa boş.</p>') + '</section>'; };
+const mesaj = h => { met.className = 'tek'; met.style.transform = ''; met.innerHTML = h; dugum = []; ekran = 0; ekranlar = 1; noktala(); };
 const ustYaz = n => { $('#oad').innerHTML = `<b>${esc(K.ad)}</b>Sayfa ${n} / ${K.n} · %${Math.round(n / K.n * 100)}`; $('#oilk').style.width = n / K.n * 100 + '%'; };
-let kt; oku.addEventListener('scroll', () => { if (document.body.dataset.e !== 'oku') return; kt ||= setTimeout(() => { kt = 0; konum(); doldur(); }, 60); }, { passive: true });
+
+async function goster(n, o = {}) { // o: {hr, ek, et} kayıtlı yer · {tam} ilk paragraf da gösterilsin mi · {p} paragraf · {ara} aranan söz · {son} son ekran · {yon} çevirme yönü
+  const g = ++nesil, k = K; n = Math.min(k.n, Math.max(1, n | 0)); const tam = n === 1 ? 1 : o.tam ?? 1; kelimeKapat(); yap = n; ustYaz(n);
+  let y, sonra; const t = setTimeout(() => g === nesil && mesaj(bekle(k.tur === 'pdf' && !ocrW ? `Sayfa ${n} hazırlanıyor. Taranmış kitaplarda ilk sayfa biraz sürebilir.` : `Sayfa ${n} hazırlanıyor`)), 120);
+  try { await sozYukle().catch(() => tost('Sözlük yüklenemedi. Bağlantını kontrol et.')); y = await sayfa(n); } catch (e) { clearTimeout(t); if (g === nesil) yuklu = g, mesaj(`<div class="bekle"><div><p>Bu sayfa hazırlanamadı. ${esc(e?.message || '')}</p><p style="margin-top:14px"><button class="dugme sari" data-tekrar="${n}">Yeniden dene</button></p></div></div>`); return; }
+  if (g !== nesil) return clearTimeout(t);
+  const bekleyen_ = n < k.n ? sayfa(n + 1).catch(() => null) : null; if (bekleyen_) sonra = await Promise.race([bekleyen_, new Promise(r => setTimeout(r, o.son ? 60000 : 90))]);
+  clearTimeout(t); if (g !== nesil) return;
+  if (!await yazDiz(yaprakHtml(n, y, sonra, tam), g)) return; yuklu = g; tamSayfa = tam; devamVar = !!sonra; let e = 0;
+  if (o.son) e = ekranlar - 1; else if (o.et === ekranlar && o.ek < ekranlar) e = o.ek; else if (o.hr) e = harfEkrani(o.hr);
+  if (o.p) { const h = $$('.sy>p,.sy>h3,.sy>img', met)[o.p - (!tam && devami(y) ? 1 : 0)]; if (h) e = kutuEkrani(h.getClientRects()[0]); }
+  if (o.ara) { const t = dugum.map(x => x[0].data).join('').toLowerCase(); for (const a of o.ara) { const i = a ? t.indexOf(a.toLowerCase()) : -1; if (i >= 0) { e = harfEkrani(i); break; } } }
+  ekranaGit(e, false); if (o.yon && pen.animate && !document.hidden && !matchMedia('(prefers-reduced-motion:reduce)').matches) pen.animate([{ transform: `translateX(${o.yon * EN * .3}px)`, opacity: .2 }, { transform: 'none', opacity: 1 }], { duration: 190, easing: 'cubic-bezier(.2,.7,.3,1)' });
+  if (bekleyen_ && !sonra) bekleyen_.then(v => { // paragrafın devamı sonradan gelirse sona eklenir; kelime paneli açıksa kapanınca
+    if (g !== nesil || !v) return; if (!devami(v)) { devamVar = true; return; }
+    const ekle = async () => { if (g !== nesil) return; if (!await yazDiz(yaprakHtml(n, y, v, tam), g)) return; devamVar = true; ekranaGit(ekran, false); }; if (Q) sonraEk = ekle; else ekle();
+  });
+  onden();
+}
+/* yaprağı ekranlara böl; resimlerin boyu belli olunca yeniden böler */
+async function yazDiz(html, g) { diz(html); const R = $$('img', met); if (R.length) { await Promise.race([Promise.all(R.map(i => i.decode().catch(() => { }))), new Promise(r => setTimeout(r, 800))]); if (g === nesil) diz(); } return g === nesil; }
+function diz(html) {
+  if (html != null) { for (const i of $$('img', met)) URL.revokeObjectURL(i.src); met.className = ''; met.innerHTML = html; }
+  EN = pen.clientWidth; const B = pen.clientHeight, pay = Math.max(innerWidth < 360 ? 16 : 22, (EN - 640) / 2); met.style.transition = 'none';
+  for (const [a, v] of [['--pay', pay], ['--gen', EN - 2 * pay], ['--yuk', B]]) met.style.setProperty(a, v + 'px');
+  for (const h of $$('.yeni', met)) h.classList.remove('yeni');
+  const R = $$('img', met); for (const i of R) i.style.maxHeight = '';
+  for (const i of R) { // az farkla sığmayan şema sonraki ekrana atlayıp boşluk bırakmasın: okunur kalacaksa kalan yere sığdır
+    const r = i.getClientRects()[0], o = i.previousElementSibling && [...i.previousElementSibling.getClientRects()].at(-1); if (!r?.height || !o || kutuEkrani(r) !== kutuEkrani(o) + 1) continue;
+    const kalan = pen.getBoundingClientRect().bottom - o.bottom - 24, gen = r.width * kalan / r.height; if (kalan > 120 && gen >= Math.min(420, r.width * .75)) i.style.maxHeight = kalan + 'px';
+  }
+  for (let t = 0; t < 6; t++) { const h = $$('h3', met).find(x => x.nextElementSibling && !x.classList.contains('yeni') && kutuEkrani(x.getClientRects()[0]) < kutuEkrani(x.nextElementSibling.getClientRects()[0]) && kutuEkrani(x.getClientRects()[0]) >= 0 && x.previousElementSibling?.matches('p,img,h3')); if (!h) break; h.classList.add('yeni'); } // başlık, altındaki metinden kopmasın (Safari kendisi yapmıyor)
+  dugum = []; let u = 0; const w = document.createTreeWalker(met, NodeFilter.SHOW_TEXT); let x; while (x = w.nextNode()) if (!x.parentElement.closest('.no,.kucuk')) { dugum.push([x, u]); u += x.data.length; } dugum.u = u;
+  const son = $('.sy', met)?.lastElementChild, r = son && [...son.getClientRects()].at(-1); ekranlar = r ? Math.max(1, kutuEkrani(r) + 1) : 1;
+}
+const kutuEkrani = r => r ? Math.max(0, Math.floor((r.left - met.getBoundingClientRect().left + 2) / EN)) : 0;
+const aralik = document.createRange();
+function harfEkrani(h) { if (!dugum.length) return 0; h = Math.min(dugum.u - 1, Math.max(0, h)); let i = dugum.findLastIndex(x => x[1] <= h); const t = dugum[i][0]; let c = Math.min(t.data.length - 1, h - dugum[i][1]); while (c > 0 && /\s/.test(t.data[c])) c--; aralik.setStart(t, c); aralik.setEnd(t, c + 1); return kutuEkrani(aralik.getClientRects()[0]); }
+function ekranHarfi(e) { if (!e || !dugum.length) return 0; let a = 0, b = dugum.u - 1; while (a < b) { const m = (a + b) >> 1; if (harfEkrani(m) >= e) b = m; else a = m + 1; } return a; }
+function ekranaGit(e, kay) { ekran = Math.min(ekranlar - 1, Math.max(0, e)); met.style.transition = kay ? '' : 'none'; met.style.transform = `translateX(${-ekran * EN}px)`; noktala(); isaretle(); simdi = { s: yap, tam: tamSayfa, hr: ekranHarfi(ekran), ek: ekran, et: ekranlar }; clearTimeout(konT); konT = setTimeout(yerKaydet, 900); }
+const yerKaydet = () => { if (K && document.body.dataset.e === 'oku' && $('.sy', met)) kaydet('b_' + K.fp, { ad: K.ad, n: K.n, ...simdi, son: Date.now() }); };
+function noktala() { const e = $('#nok'); e.innerHTML = ekranlar > 10 ? `${ekran + 1} / ${ekranlar}` : ekranlar > 1 ? Array.from({ length: ekranlar }, (_, i) => `<i class="${i === ekran ? 'd' : ''}"></i>`).join('') : ''; e.setAttribute('aria-label', `Bu sayfanın ${ekranlar} ekranından ${ekran + 1}. ekran`); $('[data-cev="-1"]').disabled = yap <= 1 && ekran <= 0; }
+function cevir(y) { if (!K || (y > 0 && yuklu !== nesil)) return; kelimeKapat(); const e = ekran + y; if (e >= 0 && e < ekranlar) return ekranaGit(e, true); const n = yap + y; if (n < 1) return ekranaGit(0, true); if (n > K.n) { ekranaGit(ekranlar - 1, true); return tost('Kitabın sonuna geldin.'); } goster(n, { son: y < 0 && yuklu === nesil, yon: y, tam: y > 0 && !devamVar ? 1 : 0 }); }
+let dizT; const yenidenDiz = () => { clearTimeout(dizT); dizT = setTimeout(() => { if (!K || !dugum.length && !$('.sy', met) || document.body.dataset.e !== 'oku') return; const h = simdi.hr, e = simdi.et, s = simdi.ek; diz(); ekranaGit(e === ekranlar ? s : harfEkrani(h), false); simdi.hr = h; }, 40); }; // yer, düzen kaç kez değişirse değişsin aynı harfe bağlı kalır
+/* parmakla çevirme */
+pen.addEventListener('scroll', () => { pen.scrollLeft = pen.scrollTop = 0; }); // seçim sürüklenince tarayıcı sayfayı kaydırmasın
+let P0 = null, kaydi = 0;
+pen.addEventListener('touchstart', e => { P0 = e.touches.length === 1 && !getSelection()?.toString() ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
+pen.addEventListener('touchmove', e => { if (!P0) return; const x = e.touches[0].clientX - P0.x, y = e.touches[0].clientY - P0.y; if (!P0.yan) { if (Math.abs(x) < 10 && Math.abs(y) < 10) return; if (e.touches.length > 1 || Math.abs(x) < Math.abs(y) * 1.2 || getSelection()?.toString()) { P0 = null; return; } P0.yan = 1; } P0.d = x; const kenar = ekran + (x < 0 ? 1 : -1); met.style.transition = 'none'; met.style.transform = `translateX(${-ekran * EN + x * (kenar < 0 || kenar >= ekranlar ? .4 : 1)}px)`; }, { passive: true });
+const birak = () => { const p = P0; P0 = null; if (!p?.yan) return; kaydi = Date.now(); if (Math.abs(p.d) > Math.min(70, EN * .18) || (Math.abs(p.d) > 24 && Date.now() - p.t < 260)) cevir(p.d < 0 ? 1 : -1); else ekranaGit(ekran, true); };
+pen.addEventListener('touchend', birak); pen.addEventListener('touchcancel', () => { if (P0?.yan) ekranaGit(ekran, true); P0 = null; });
+
+/* ---------- sayfaları önceden hazırlama ---------- */
+async function onden() { // düz PDF'in tamamı, taranmış kitabın sonraki birkaç sayfası; istenirse tamamı
+  const k = K; if (!k?.pdf || k.calisiyor) return; k.calisiyor = true; let bitti = false; const A = k.atla = new Set(), var_ = i => k.hazir.has(i) || A.has(i);
+  try { for (;;) { if (K !== k || document.hidden) break; const sinir = k.ocr && !k.tumu ? Math.min(k.n, yap + 8) : k.n; let n = 0; for (let i = yap; i <= sinir && !n; i++) if (!var_(i)) n = i; if (sinir === k.n && !(k.ocr && !k.tumu)) for (let i = 1; i < yap && !n; i++) if (!var_(i)) n = i; if (!n) { bitti = true; break; }
+    const a = k.fp + ':' + SURUM + ':' + n; try { const y = await sayfa(n); (y.hata ? A : k.hazir).add(n); if (y.ocr && !k.ocr) { k.ocr = 1; kaydet('b_' + k.fp, { ocr: 1 }); if (k.n > 20) tost('Taranmış kitap: sayfalar okudukça hazırlanır.', 'Tamamını hazırla', () => tumunuHazirla(k.fp)); } if (Math.abs(n - yap) > 3 && !bellek.has('sayfa' + a)) sayfaIs.delete(a); } catch { A.add(n); } hazirYaz(k); await new Promise(r => setTimeout(r, 15)); } }
+  finally { k.calisiyor = false; } if (k.tumu && bitti) { k.tumu = 0; uyanik(false); tost(A.size ? `${A.size} sayfa hazırlanamadı, açınca yeniden denenir.` : 'Kitabın tamamı hazır.'); hazirYaz(k); }
+}
+const hazirMetin = k => !k ? '' : k.hazir.size >= k.n ? 'Kitabın tamamı hazır' : `${k.hazir.size} / ${k.n} sayfa hazır`;
+const hazirYaz = k => { for (const e of $$('[data-hz]')) if (e.dataset.hz === k.fp) e.textContent = hazirMetin(k) + (k.tumu && k.hazir.size < k.n ? ', sürüyor' : ''); };
+let kilit = null; async function uyanik(a) { try { if (a) kilit ??= await navigator.wakeLock?.request('screen'); else { await kilit?.release(); kilit = null; } } catch { kilit = null; } }
+async function tumunuHazirla(fp) { if (K?.fp !== fp) await kitapAc(fp); if (K?.fp !== fp) return; K.tumu = 1; uyanik(true); onden(); hazirYaz(K); tost('Hazırlanıyor. Uygulama açık kaldıkça okurken de sürer.'); }
 
 /* ---------- defterdeki kelimeleri metinde işaretle ---------- */
 const HL = typeof Highlight !== 'undefined' && CSS.highlights;
-function isaretle(bol) {
-  if (!HL || !S.size) return; let h = CSS.highlights.get('defter'); if (!bol || !h) { h = new Highlight(); CSS.highlights.set('defter', h); }
+function isaretle() {
+  if (!HL || !S.size) return; const h = new Highlight(); CSS.highlights.set('defter', h);
   const D = kelimeler(), set = new Set(D.filter(k => !k.w.includes(' ')).map(k => k.w)), obk = [...new Set(D.filter(k => k.w.includes(' ')).flatMap(k => [k.w, (k.h || k.w).toLowerCase()]))]; if (!D.length) return;
-  for (const b of bol ? [bol] : [met]) { const t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let x; while (x = t.nextNode()) { if (x.parentElement.closest('.no,button')) continue; for (const m of x.data.matchAll(/[A-Za-zÀ-ÿ]+(?:['’][a-z]+)?/g)) if (set.has(kok(m[0]))) { const r = new Range(); r.setStart(x, m.index); r.setEnd(x, m.index + m[0].length); h.add(r); } if (obk.length) { const kt = x.data.toLowerCase(); for (const o of obk) for (let i = kt.indexOf(o); i >= 0; i = kt.indexOf(o, i + o.length)) if (!/[a-z]/.test(kt[i - 1] || ' ') && !/[a-z]/.test(kt[i + o.length] || ' ')) { const r = new Range(); r.setStart(x, i); r.setEnd(x, i + o.length); h.add(r); } } } }
+  { const b = met, t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let x; while (x = t.nextNode()) { if (x.parentElement.closest('.no,button')) continue; for (const m of x.data.matchAll(/[A-Za-zÀ-ÿ]+(?:['’][a-z]+)?/g)) if (set.has(kok(m[0]))) { const r = new Range(); r.setStart(x, m.index); r.setEnd(x, m.index + m[0].length); h.add(r); } if (obk.length) { const kt = x.data.toLowerCase(); for (const o of obk) for (let i = kt.indexOf(o); i >= 0; i = kt.indexOf(o, i + o.length)) if (!/[a-z]/.test(kt[i - 1] || ' ') && !/[a-z]/.test(kt[i + o.length] || ' ')) { const r = new Range(); r.setStart(x, i); r.setEnd(x, i + o.length); h.add(r); } } } }
 }
 
 /* ---------- kelimeye dokunma ---------- */
@@ -179,17 +236,7 @@ function kelimeYakala(ev, kutu) {
   while (a < b && /['’-]/.test(t[a])) a++; while (b > a && /['’-]/.test(t[b - 1])) b--; if (a === b || !/[A-Za-z]/.test(t.slice(a, b))) return false;
   const r = new Range(); r.setStart(n, a); r.setEnd(n, b); if (![...r.getClientRects()].some(q => ev.clientX > q.left - 8 && ev.clientX < q.right + 8 && ev.clientY > q.top - 8 && ev.clientY < q.bottom + 8)) return false;
   const blok = n.parentElement.closest('p,h3,div') || n.parentElement, on = new Range(); on.setStart(blok, 0); on.setEnd(n, a);
-  let tum = blok.textContent, i = on.toString().length, w = t.slice(a, b); const sy = blok.closest('.sy');
-  if (sy && blok.tagName === 'P') { // sayfa sınırında bölünen cümleyi (ve kelimeyi) birleştir
-    const PS = k => k?.matches('.sy') ? $$('p:not(.kucuk)', k) : [], bitik = x => /[.!?:][”"’')\]]*\s*$/.test(x);
-    const sn = PS(sy), og = PS(sy.previousElementSibling).at(-1), so = PS(sy.nextElementSibling)[0];
-    const bitis = (x, y) => /[A-Za-z]-\s*$/.test(x) && /^\s*[a-z]/.test(y) ? x.replace(/-\s*$/, '') + y.trimStart() : x.trimEnd() + ' ' + y.trimStart();
-    if (blok === sn.at(-1) && so && !bitik(tum)) tum = bitis(tum, so.textContent);
-    if (blok === sn[0] && og && !bitik(og.textContent)) { const y = bitis(og.textContent, tum); i += y.length - tum.length; tum = y; }
-    const K2 = /[A-Za-zÀ-ÿ'’]/; let p = i, q = i + w.length;
-    while (p > 0 && K2.test(tum[p - 1])) p--; while (q < tum.length && K2.test(tum[q])) q++;
-    if (q - p > w.length && /[A-Za-z]/.test(tum[p])) { w = tum.slice(p, q).replace(/['’]+$/, ''); i = p; }
-  }
+  const tum = blok.textContent, i = on.toString().length, w = t.slice(a, b), sy = blok.closest('.sy');
   const [ca, cb] = cumleBul(tum, i);
   kelimeAc({ w, r, cumle: tum.slice(ca, cb).trim(), ci: i - ca - (tum.slice(ca).length - tum.slice(ca).trimStart().length), s: +(sy?.dataset.n || 0) }); return true;
 }
@@ -199,9 +246,9 @@ function obekBul(cumle, i, w) {
   return null;
 }
 async function kelimeAc(q) {
-  Q = q; if (HL) CSS.highlights.set('secili', new Highlight(q.r)); panelKapat(); $('#kelime').classList.add('acik'); if (!S.size) { $('#kelime .kay').innerHTML = bekle('Sözlük yükleniyor'); $('#kelime .dip').innerHTML = ''; try { await sozYukle(); } catch { } if (Q !== q) return; isaretle(); }
+  pen.style.transform = ''; Q = q; if (HL) CSS.highlights.set('secili', new Highlight(q.r)); panelKapat(); $('#kelime').classList.add('acik'); if (!S.size) { $('#kelime .kay').innerHTML = bekle('Sözlük yükleniyor'); $('#kelime .dip').innerHTML = ''; try { await sozYukle(); } catch { } if (Q !== q) return; isaretle(); }
   const L = hepsi(q.w); q.L = L; q.kok = L[0]?.kok ?? q.w.toLowerCase().replace(/['’]s$/, ''); q.obek = obekBul(q.cumle, q.ci, q.w); if (L[0]?.parca) q.kok = q.w.toLowerCase(); kelimeCiz(); $('#kelime .kay').scrollTop = 0;
-  const rc = q.r.getBoundingClientRect(), ust = innerHeight - $('#kelime').offsetHeight; if (rc.bottom > ust - 12 && met.contains(q.r.startContainer)) oku.scrollBy({ top: rc.bottom - ust + 70, behavior: 'smooth' });
+  const rc = q.r.getBoundingClientRect(), ust = innerHeight - $('#kelime').offsetHeight; if (rc.bottom > ust - 12 && met.contains(q.r.startContainer)) pen.style.transform = `translateY(${-(rc.bottom - ust + 46)}px)`; // kelime panelin altında kalmasın
 }
 const cumleHtml = (c, i, w) => i >= 0 && c.slice(i, i + w.length) === w ? esc(c.slice(0, i)) + `<mark>${esc(w)}</mark>` + esc(c.slice(i + w.length)) : esc(c);
 function kelimeCiz() {
@@ -221,7 +268,7 @@ function ekle(obek) {
   else { const p = q.L[0]; kaydet(id, { sil: 0, w, tr: (!obek && q.ai?.anlam) || (p?.parca && !obek ? p.parca.map(x => kisalt(x.kok).split(';')[0]).join(' + ') : kisalt(w)) || '', c: q.cumle.slice(0, 400), h: obek ? q.obek.ham : q.w, fp: q.s ? K?.fp || '' : '', ka: q.s ? K?.ad || '' : '', s: q.s || 0, e: Date.now(), ku: 0, sr: Date.now(), d: 0, y: 0 }); tost('Deftere eklendi'); }
   kelimeCiz(); yenile();
 }
-const kelimeKapat = () => { $('#kelime').classList.remove('acik'); Q = null; if (HL) CSS.highlights.delete('secili'); };
+const kelimeKapat = () => { $('#kelime').classList.remove('acik'); pen.style.transform = ''; Q = null; const f = sonraEk; sonraEk = null; f?.(); if (HL) CSS.highlights.delete('secili'); };
 
 /* ---------- Claude: cümledeki anlam ---------- */
 let claudeSor = null, tts = null;
@@ -238,7 +285,7 @@ const panel = h => { kelimeKapat(); $('#panel .kay').innerHTML = h; $('#panel').
 const panelKapat = () => { $('#panel').classList.remove('acik'); $('#perde').classList.remove('acik'); };
 const pbas = t => `<div class="bas"><h2>${t}</h2><button class="simge" data-pkapat aria-label="Kapat">${ik('x')}</button></div>`;
 const A = { boy: 19, ara: 1.62, tema: 'oto', font: 'serif', ...yerel.al('ayar', {}) };
-function ayarUygula() { const r = document.documentElement; r.style.setProperty('--boy', A.boy + 'px'); r.style.setProperty('--ara', A.ara); r.style.setProperty('--yazi', A.font === 'serif' ? 'Literata,Georgia,serif' : '"Instrument Sans",system-ui,sans-serif'); if (A.tema === 'oto') delete r.dataset.oku; else r.dataset.oku = A.tema; yerel.koy('ayar', A); }
+function ayarUygula() { const r = document.documentElement; r.style.setProperty('--boy', A.boy + 'px'); r.style.setProperty('--ara', A.ara); r.style.setProperty('--yazi', A.font === 'serif' ? 'Literata,Georgia,serif' : '"Instrument Sans",system-ui,sans-serif'); if (A.tema === 'oto') delete r.dataset.oku; else r.dataset.oku = A.tema; yerel.koy('ayar', A); if (K) yenidenDiz(); }
 const secim = (ad, o) => `<div class="sec">${o.map(([v, t]) => `<button data-a="${ad}" data-v="${v}" aria-pressed="${String(A[ad]) === String(v)}">${t}</button>`).join('')}</div>`;
 const ayarPanel = () => panel(pbas('Yazı ayarları') + `<div class="ayar"><span>Yazı boyu</span><div class="satir" style="flex-wrap:nowrap"><button class="dugme bos" data-boy="-1" aria-label="Küçült" style="font-size:15px">A</button><input type="range" id="aboy" min="15" max="30" value="${A.boy}" aria-label="Yazı boyu"><button class="dugme bos" data-boy="1" aria-label="Büyüt" style="font-size:24px">A</button></div></div><div class="ayar"><span>Satır aralığı</span>${secim('ara', [[1.45, 'Dar'], [1.62, 'Orta'], [1.85, 'Geniş']])}</div><div class="ayar"><span>Renk</span>${secim('tema', [['oto', 'Otomatik'], ['acik', 'Beyaz'], ['sepya', 'Sepya'], ['gece', 'Gece']])}</div><div class="ayar"><span>Harf</span>${secim('font', [['serif', 'Kitap'], ['sans', 'Düz']])}</div>`);
 function gitPanel() { const im = KAYIT().im || []; const var_ = im.some(x => x.n === simdi.s); panel(pbas('Sayfaya git') + `<form id="gf" class="satir" style="flex-wrap:nowrap;margin-top:12px"><input type="number" id="gn" inputmode="numeric" min="1" max="${K.n}" value="${simdi.s}" aria-label="Sayfa numarası"><button class="dugme sari">Git</button></form><input type="range" id="gr" min="1" max="${K.n}" value="${simdi.s}" aria-label="Sayfa kaydırıcısı"><p class="satir" style="margin-top:6px"><button class="dugme bos" data-im>${ik('imza')}${var_ ? 'Yer imini kaldır' : `Sayfa ${simdi.s} için yer imi`}</button><button class="dugme bos" data-asil="${simdi.s}">${ik('resim')}Orijinal sayfa</button></p>` + (im.length ? `<h3 class="bolum">Yer imleri</h3>` + im.slice().sort((a, b) => a.n - b.n).map(x => `<button class="sonuc" data-sayfa="${x.n}"><small>Sayfa ${x.n}</small>${esc(x.t)}</button>`).join('') : '')); }
@@ -252,10 +299,14 @@ async function ara(s) {
 async function asilAc(n) { panelKapat(); kelimeKapat(); if (K?.tur !== 'pdf') return tost('Bu kitap düz metin, ayrı bir sayfa görüntüsü yok.'); const e = $('#asil'); e.classList.add('acik'); $('.bar span', e).textContent = `Sayfa ${n}`; $('.kay', e).innerHTML = bekle('Sayfa çiziliyor'); try { const [c] = await ciz(await K.pdf.getPage(n), 1500); const im = new Image(); im.alt = `Sayfa ${n}, orijinal görünüm`; im.src = c.toDataURL('image/jpeg', .88); im.dataset.b = 0; im.style.width = '100%'; $('.kay', e).replaceChildren(im); c.width = 0; } catch { $('.kay', e).innerHTML = '<div class="bekle">Sayfa açılamadı.</div>'; } }
 
 /* ---------- kitaplık ---------- */
+function hazirSatir(b, burada, hz) { // taranmış kitapta kaç sayfanın yazısı tanındı
+  if (!b.ocr || !burada.has(b.fp)) return ''; const acik = K?.fp === b.fp ? K : null, k = acik || { n: b.n, hazir: { size: hz[b.fp] || 0 } };
+  return `<div class="hz"><span class="kucuk" data-hz="${esc(b.fp)}">${hazirMetin(k)}${k.tumu ? ', sürüyor' : ''}</span>${k.hazir.size < b.n && !k.tumu ? `<button class="dugme bos" data-hepsi="${esc(b.fp)}">Tamamını hazırla</button>` : ''}</div>`;
+}
 const DENEME = 'Every good scene turns. A character walks in wanting something, and by the time she leaves, the world has pushed back. That gap between what we expect and what we get is the engine of a story.';
 async function kitaplik() {
-  const B = Object.entries(V).filter(([k, v]) => k.startsWith('b_') && !v.sil).map(([k, v]) => ({ fp: k.slice(2), ...v })).sort((a, b) => (b.son || 0) - (a.son || 0)); const burada = new Set(await anahtarlar('kitap')); const el = $('#kitap'), telefon = U && (U.ios || U.android);
-  el.innerHTML = `<div class="kapak"><div class="ic"><h1>Kelime kelime</h1>${telefon ? kurulum() : ''}${B.length ? '' : `<p>İngilizce kitabını aç, bilmediğin kelimeye dokun, Türkçesini gör. Aşağıdaki cümlede dene:</p><p class="deneme" id="deneme" lang="en">${DENEME}</p>`}<button class="dugme" data-dosya style="${B.length ? 'margin-top:18px' : ''}">${ik('arti')}PDF kitap aç</button></div></div><div class="ic">` + (telefon ? '' : kurulum()) + (B.length ? `<h2 class="bolum" style="margin-top:4px">Kitapların</h2>` + B.map(b => `<div class="kt"><button class="satir orta" data-kitap="${esc(b.fp)}" style="flex-wrap:nowrap;text-align:left;gap:14px"><span class="sirt" aria-hidden="true">${esc((b.ad || '?')[0].toUpperCase())}</span><span class="orta"><b>${esc(b.ad)}</b><span class="kucuk">${burada.has(b.fp) ? `Sayfa ${b.s || 1} / ${b.n}` : `Sayfa ${b.s || 1} / ${b.n} · dosya bu cihazda yok, seçmek için dokun`}</span><span class="cubuk" style="display:block"><i style="width:${(b.s || 1) / b.n * 100}%"></i></span></span></button><button class="simge" data-ksil="${esc(b.fp)}" aria-label="${esc(b.ad)} kitabını kaldır">${ik('cop')}</button></div>`).join('') : '') + `<h2 class="bolum">Nasıl kullanılır?</h2><ol class="adim"><li>Kitabın PDF dosyasını telefonuna kaydet, sonra yukarıdaki düğmeyle seç. Dosya telefonunda kalır, hiçbir yere yüklenmez.</li><li>Okurken bilmediğin kelimeye dokun. Türkçesi altta açılır.</li><li>“Deftere ekle” dediğin kelimeler metinde sarı görünür ve Defter’de birikir.</li><li>Tekrar bölümünde kartlarla çalış. Bildiklerin seyrek, bilemediklerin sık sorulur.</li></ol><p class="kucuk" style="margin-top:18px">Sözlük: FreeDict İngilizce–Türkçe 0.3 (GPL 2 veya üstü) ve bu uygulama için yazılan karşılıklar. Taranmış sayfaları Tesseract okur, harf hatası olabilir. Aslını görmek için sayfa numarasına dokun.</p>${U ? `<p class="kucuk" style="margin-top:10px" id="durum" role="status">${esc(U.durum)}</p>` : ''}</div>`;
+  const B = Object.entries(V).filter(([k, v]) => k.startsWith('b_') && !v.sil).map(([k, v]) => ({ fp: k.slice(2), ...v })).sort((a, b) => (b.son || 0) - (a.son || 0)); const burada = new Set(await anahtarlar('kitap')), hz = {}; for (const a of await anahtarlar('sayfa')) { const [f, s] = String(a).split(':'); if (+s === SURUM) hz[f] = (hz[f] || 0) + 1; } const el = $('#kitap'), telefon = U && (U.ios || U.android);
+  el.innerHTML = `<div class="kapak"><div class="ic"><h1>Kelime kelime</h1>${telefon ? kurulum() : ''}${B.length ? '' : `<p>İngilizce kitabını aç, bilmediğin kelimeye dokun, Türkçesini gör. Aşağıdaki cümlede dene:</p><p class="deneme" id="deneme" lang="en">${DENEME}</p>`}<button class="dugme" data-dosya style="${B.length ? 'margin-top:18px' : ''}">${ik('arti')}PDF kitap aç</button></div></div><div class="ic">` + (telefon ? '' : kurulum()) + (B.length ? `<h2 class="bolum" style="margin-top:4px">Kitapların</h2>` + B.map(b => `<div class="kt"><button class="satir orta" data-kitap="${esc(b.fp)}" style="flex-wrap:nowrap;text-align:left;gap:14px"><span class="sirt" aria-hidden="true">${esc((b.ad || '?')[0].toUpperCase())}</span><span class="orta"><b>${esc(b.ad)}</b><span class="kucuk">${burada.has(b.fp) ? `Sayfa ${b.s || 1} / ${b.n}` : `Sayfa ${b.s || 1} / ${b.n} · dosya bu cihazda yok, seçmek için dokun`}</span><span class="cubuk" style="display:block"><i style="width:${(b.s || 1) / b.n * 100}%"></i></span></span></button><button class="simge" data-ksil="${esc(b.fp)}" aria-label="${esc(b.ad)} kitabını kaldır">${ik('cop')}</button></div>` + hazirSatir(b, burada, hz)).join('') : '') + `<h2 class="bolum">Nasıl kullanılır?</h2><ol class="adim"><li>Kitabın PDF dosyasını telefonuna kaydet, sonra yukarıdaki düğmeyle seç. Dosya telefonunda kalır, hiçbir yere yüklenmez.</li><li>Sayfayı parmağınla yana kaydırarak ya da alttaki oklarla çevir.</li><li>Okurken bilmediğin kelimeye dokun. Türkçesi altta açılır.</li><li>“Deftere ekle” dediğin kelimeler metinde sarı görünür ve Defter’de birikir.</li><li>Tekrar bölümünde kartlarla çalış. Bildiklerin seyrek, bilemediklerin sık sorulur.</li></ol><p class="kucuk" style="margin-top:18px">Sözlük: FreeDict İngilizce–Türkçe 0.3 (GPL 2 veya üstü) ve bu uygulama için yazılan karşılıklar. Taranmış sayfaları Tesseract okur, harf hatası olabilir. Aslını görmek için sayfa numarasına dokun.</p>${U ? `<p class="kucuk" style="margin-top:10px" id="durum" role="status">${esc(U.durum)}</p>` : ''}</div>`;
 }
 
 /* ---------- kurulum yardımı ve defter yedeği (kurulan sürüm) ---------- */
@@ -274,7 +325,7 @@ async function yedekAl() {
 }
 async function yedekYukle(f) { // aynı kelimede yeni olan kalır; dosyadan gelen her alan türüne göre süzülür
   if (!f) return; let d; try { d = JSON.parse(await f.text()); } catch { } if (d?.uygulama !== 'kelime-kelime' || typeof d.veri !== 'object' || !d.veri) return tost('Bu dosya bir defter yedeği değil.');
-  const YAZ = ['w', 'tr', 'c', 'h', 'fp', 'ka', 'ad'], SAY = ['g', 'e', 'ku', 'sr', 'd', 'y', 's', 'n', 'p', 'o', 'son', 'sil', 'el']; let n = 0;
+  const YAZ = ['w', 'tr', 'c', 'h', 'fp', 'ka', 'ad'], SAY = ['g', 'e', 'ku', 'sr', 'd', 'y', 's', 'n', 'tam', 'hr', 'ek', 'et', 'ocr', 'son', 'sil', 'el']; let n = 0;
   for (const [id, v] of Object.entries(d.veri)) { if (!/^(k_[a-z0-9_]{1,60}|b_[a-z0-9]{1,40})$/.test(id) || !v || typeof v !== 'object') continue; const o = {}; for (const a of YAZ) if (typeof v[a] === 'string') o[a] = v[a].slice(0, 600); for (const a of SAY) if (Number.isFinite(v[a])) o[a] = v[a]; if (Array.isArray(v.im)) o.im = v.im.filter(x => Number.isFinite(x?.n)).map(x => ({ n: x.n, t: String(x.t || '').slice(0, 80) }));
     if (id[0] === 'k' ? !o.w : !(o.ad && o.n > 0)) continue; if ((o.g || 0) <= (V[id]?.g || 0)) continue; V[id] = o; if (id[0] === 'k' && !o.sil) n++; }
   yerel.koy('veri', V); yenile(); if (document.body.dataset.e === 'defter') defterCiz(); tost(n ? `${n} kelime geri yüklendi` : 'Yedekteki her şey zaten defterinde');
@@ -310,28 +361,28 @@ const ileri = () => { T.i++; T.ac = false; T.sik = null; T.sec = null; tekrarCiz
 
 /* ---------- gezinme ve olaylar ---------- */
 async function okuSekmesi() { // Oku sekmesi: açık kitap, yoksa son okunan, o da yoksa kitaplık
-  if (K) { const t = oku.dataset.t; git('oku'); if (t) oku.scrollTop = +t; return; }
+  if (K) { git('oku'); if ($('.sy', met)) yenidenDiz(); return; }
   const s = Object.entries(V).filter(([k, v]) => k.startsWith('b_') && !v.sil).sort((a, b) => (b[1].son || 0) - (a[1].son || 0))[0]; if (!s || document.body.dataset.e === 'kitap' || !(await oku_('kitap', s[0].slice(2)))) return git('kitap');
   kitapAc(s[0].slice(2)).catch(acHata);
 }
-const acHata = e => { $('#metin').innerHTML = `<div class="bekle">${esc(e?.message || 'Kitap açılamadı.')}</div>`; K = null; };
-function git(e) { kelimeKapat(); panelKapat(); if (document.body.dataset.e === 'oku' && e !== 'oku') oku.dataset.t = oku.scrollTop;
+const acHata = e => { mesaj(`<div class="bekle">${esc(e?.message || 'Kitap açılamadı.')}</div>`); K = null; };
+function git(e) { kelimeKapat(); panelKapat(); if (document.body.dataset.e === 'oku' && e !== 'oku') { clearTimeout(konT); yerKaydet(); }
   document.body.dataset.e = e; $$('#sekme button').forEach(b => b.setAttribute('aria-current', b.dataset.git === e || (e === 'kitap' && b.dataset.git === 'oku'))); if (e === 'kitap') kitaplik(); if (e === 'defter') defterCiz(); if (e === 'tekrar') { T = null; sozYukle().catch(() => { }); tekrarCiz(); } if (e === 'oku' && K) isaretle(); }
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('button,[data-dosya]'); const g = k => b?.dataset[k];
-  if (!b) { if (ev.target.id === 'perde') return panelKapat(); const m = ev.target.closest('#metin,#deneme'); if (m) { if (getSelection()?.toString().trim()) return; if (!kelimeYakala(ev, m)) kelimeKapat(); } return; }
+  if (!b) { if (ev.target.id === 'perde') return panelKapat(); const m = ev.target.closest('#metin,#deneme'); if (m) { if (getSelection()?.toString().trim() || Date.now() - kaydi < 350) return; if (!kelimeYakala(ev, m)) kelimeKapat(); } return; }
   if ('git' in b.dataset) return g('git') === 'oku' ? document.body.dataset.e !== 'oku' && okuSekmesi() : git(g('git'));
   if ('dosya' in b.dataset) return $('#dosya').click();
   if ('kitap' in b.dataset) { if (!(await oku_('kitap', g('kitap')))) return $('#dosya').click(); if (K?.fp === g('kitap')) return okuSekmesi(); return kitapAc(g('kitap')).catch(acHata); }
   if ('ksil' in b.dataset) { const id = g('ksil'), ad = V['b_' + id].ad; kaydet('b_' + id, { sil: 1 }); kitaplik(); const t = setTimeout(async () => { if (!V['b_' + id]?.sil) return; try { await is('kitap', 'readwrite', s => s.delete(id)); await is('sayfa', 'readwrite', s => s.delete(IDBKeyRange.bound(id + ':', id + ':￿'))); } catch { } if (K?.fp === id) K = null; }, 6500); return tost(`${ad.slice(0, 28)} kaldırıldı`, 'Geri al', () => { clearTimeout(t); kaydet('b_' + id, { sil: 0 }); kitaplik(); }); }
   if (b.id === 'oad' && K) return gitPanel(); if (b.id === 'bayar') return ayarPanel(); if (b.id === 'bara' && K) return araPanel();
   if ('kapat' in b.dataset) return kelimeKapat(); if ('pkapat' in b.dataset) return panelKapat(); if ('ses' in b.dataset) return seslendir(g('ses')); if ('ekle' in b.dataset) return ekle(g('ekle') === 'obek'); if ('obek' in b.dataset) return ekle(true); if ('ai' in b.dataset) return cumledeAnlam();
-  if ('onceki' in b.dataset) return oncekiEkle(); if ('devam' in b.dataset) return doldur(); if ('tekrar' in b.dataset) return goster(+g('tekrar')); if ('asil' in b.dataset) return asilAc(+g('asil')); if ('sayfa' in b.dataset) { panelKapat(); return goster(+g('sayfa'), +(g('p') || 0)); }
+  if ('cev' in b.dataset) return cevir(+g('cev')); if ('hepsi' in b.dataset) return tumunuHazirla(g('hepsi')).catch(acHata); if ('tekrar' in b.dataset) return goster(+g('tekrar')); if ('asil' in b.dataset) return asilAc(+g('asil')); if ('sayfa' in b.dataset) { panelKapat(); return goster(+g('sayfa'), 'p' in b.dataset ? { p: +g('p') } : {}); }
   if ('a' in b.dataset) { A[g('a')] = g('a') === 'ara' ? +g('v') : g('v'); ayarUygula(); return ayarPanel(); } if ('boy' in b.dataset) { A.boy = Math.min(30, Math.max(15, A.boy + +g('boy'))); ayarUygula(); $('#aboy').value = A.boy; return; }
   if ('im' in b.dataset) { const im = (KAYIT().im || []).filter(x => x.n !== simdi.s); if (im.length === (KAYIT().im || []).length) im.push({ n: simdi.s, t: ($(`.sy[data-n="${simdi.s}"] p`, met)?.textContent || '').slice(0, 70) }); kaydet('b_' + K.fp, { im }); return gitPanel(); }
   if (b.id === 'akap') { $('#asil').classList.remove('acik'); $('#asil .kay').innerHTML = ''; return; } if (b.id === 'abuy') { const im = $('#asil img'); if (!im) return; const n = (+im.dataset.b + 1) % 3; im.dataset.b = n; im.style.width = [100, 180, 260][n] + '%'; const k = $('#asil .kay'); k.scrollLeft = (k.scrollWidth - k.clientWidth) / 2; return; }
   if ('df' in b.dataset) { df = g('df'); $$('[data-df]').forEach(x => x.setAttribute('aria-pressed', x.dataset.df === df)); return dliste(); }
-  const kel = b.closest('.kel'); if (kel) { const id = kel.dataset.id, v = V[id]; if ('dsil' in b.dataset) { kaydet(id, { sil: 1 }); yenile(); defterCiz(); return tost('Silindi', 'Geri al', () => { kaydet(id, { sil: 0 }); yenile(); defterCiz(); }); } if ('yer' in b.dataset) { if (!(await oku_('kitap', v.fp))) return tost('Bu kitabın dosyası bu cihazda yok.'); return kitapAc(v.fp, null, { s: v.s }); }
+  const kel = b.closest('.kel'); if (kel) { const id = kel.dataset.id, v = V[id]; if ('dsil' in b.dataset) { kaydet(id, { sil: 1 }); yenile(); defterCiz(); return tost('Silindi', 'Geri al', () => { kaydet(id, { sil: 0 }); yenile(); defterCiz(); }); } if ('yer' in b.dataset) { if (!(await oku_('kitap', v.fp))) return tost('Bu kitabın dosyası bu cihazda yok.'); return kitapAc(v.fp, null, { s: v.s, ara: [v.c?.slice(0, 50), v.h] }); }
     if ('duz' in b.dataset) { panel(pbas(esc(v.w)) + `<form id="df" data-id="${id}" style="margin-top:12px"><label class="ayar" style="display:block"><span>Türkçe anlamı</span><input type="text" id="dt" value="${esc(v.tr)}"></label><button class="dugme sari" style="width:100%;margin-bottom:12px">Kaydet</button></form>`); return $('#dt').focus(); } }
   if ('kopya' in b.dataset) { const t = kelimeler().sort((a, c) => a.w.localeCompare(c.w)).map(k => `${k.w}\t${k.tr}\t${k.c || ''}`).join('\n'); return navigator.clipboard.writeText(t).then(() => tost('Liste kopyalandı'), () => tost('Kopyalanamadı.')); }
   if ('yedek' in b.dataset) return yedekAl(); if ('yukle' in b.dataset) return $('#yedek').click(); if ('kur' in b.dataset) { const s = U.kurSor; U.kurSor = null; s?.prompt(); await s?.userChoice; return kitaplik(); }
@@ -340,13 +391,13 @@ document.addEventListener('click', async ev => {
 });
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'gf') { const n = +$('#gn').value; if (n >= 1 && n <= K.n) { panelKapat(); goster(n); } else tost(`1 ile ${K.n} arasında bir sayı yaz.`); } if (e.target.id === 'af') { $('#an').blur(); ara($('#an').value); } if (e.target.id === 'df') { kaydet(e.target.dataset.id, { tr: $('#dt').value.trim(), el: 1 }); panelKapat(); defterCiz(); tost('Kaydedildi'); } });
 document.addEventListener('input', e => { if (e.target.id === 'gr') $('#gn').value = e.target.value; if (e.target.id === 'gn') $('#gr').value = e.target.value; if (e.target.id === 'aboy') { A.boy = +e.target.value; ayarUygula(); } if (e.target.id === 'dq') { dara = e.target.value; dliste(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#asil').classList.contains('acik')) return $('#akap').click(); kelimeKapat(); panelKapat(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#asil').classList.contains('acik')) return $('#akap').click(); kelimeKapat(); panelKapat(); } if (document.body.dataset.e === 'oku' && !$('.alt.acik') && !/INPUT|TEXTAREA/.test(e.target.tagName)) { if (e.key === 'ArrowRight' || e.key === 'PageDown') cevir(1); if (e.key === 'ArrowLeft' || e.key === 'PageUp') cevir(-1); } });
 $('#yedek').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; yedekYukle(f); });
 $('#dosya').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; dosyaAl(f); });
 document.addEventListener('dragover', e => e.preventDefault()); document.addEventListener('drop', e => { e.preventDefault(); dosyaAl(e.dataTransfer.files[0]); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && K) { clearTimeout(konT); if ($('.sy', met) && document.body.dataset.e === 'oku') kaydet('b_' + K.fp, { ...simdi, son: Date.now() }); } if (document.hidden) gonder(); });
-let sonG = innerWidth; addEventListener('resize', () => { if (innerWidth !== sonG && K && document.body.dataset.e === 'oku') { const h = $$('p,h3,img', $(`.sy[data-n="${simdi.s}"]`, met) || met)[simdi.p]; if (h) oku.scrollTop = h.offsetTop + h.offsetHeight * simdi.o - 12; } sonG = innerWidth; });
-for (const e of [met, $('#perde'), $('#kitap')]) e.addEventListener('click', () => { }); // iOS Safari düz metne dokunmayı ancak böyle iletir
+document.addEventListener('visibilitychange', () => { if (document.hidden && K) { clearTimeout(konT); yerKaydet(); } if (document.hidden) gonder(); else { onden(); if (K?.tumu) { kilit = null; uyanik(true); } } });
+new ResizeObserver(() => { if (pen.clientWidth && pen.clientWidth !== EN || pen.clientHeight && pen.clientHeight + 'px' !== met.style.getPropertyValue('--yuk')) yenidenDiz(); }).observe(pen); document.fonts?.addEventListener?.('loadingdone', yenidenDiz);
+for (const e of [pen, $('#perde'), $('#kitap')]) e.addEventListener('click', () => { }); // iOS Safari düz metne dokunmayı ancak böyle iletir
 ayarUygula(); git('kitap'); rozet(); baglan(); sozYukle().catch(() => { });
 window.KK = { dosyaAl, goster, sayfa, get K() { return K; }, V, hepsi, kisalt };
 }

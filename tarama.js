@@ -1,10 +1,12 @@
 /* Taranmış sayfa: leke temizliği + şema/fotoğraf bölgelerini ayırma.
    c: sayfanın çizildiği canvas, data: tesseract sonucu -> { L: satırlar, res: resim bölgeleri } */
+// harf tanımanın bilinen karışıklıkları: "@Gittes" / "@ittes" / "QGittes" = Gittes, » = ”
+const duzelt = s => s.replace(/^@(?=[A-Z])/, '').replace(/^@(?=[a-z]{2})/, 'G').replace(/^Q(?=[A-Z][a-z])/, '').replace(/»/g, '”');
 const LEKE = /^[|:;.,·_~`'‘’*=«»\\/{}©®°¢¥§-]+$/;
 function taramaDuzenle(c, data) {
   let L = [];
   for (const l of data.lines || []) {
-    const g = l.words.filter(x => x.text.trim() && (x.confidence > 30 || /[A-Za-z]{2}|\d/.test(x.text))).map(x => ({ t: x.text.trim(), g: x.confidence, b: x.bbox }));
+    const g = l.words.filter(x => x.text.trim() && (x.confidence > 30 || /[A-Za-z]{2}|\d/.test(x.text))).map(x => ({ t: duzelt(x.text.trim()), g: x.confidence, b: x.bbox }));
     while (g.length > 1 && LEKE.test(g[0].t) && !(/^\.+$/.test(g[0].t) && (g[0].t.length > 1 || g[1].t[0] === '.'))) g.shift();
     while (g.length > 1 && LEKE.test(g.at(-1).t) && !(/^\.+$/.test(g.at(-1).t) && (g.at(-1).t.length > 1 || g.at(-2).t.endsWith('.')))) g.pop();
     if (!g.length || !/[A-Za-z0-9]/.test(g.map(x => x.t).join(''))) continue;
@@ -20,18 +22,20 @@ function taramaDuzenle(c, data) {
   const oh = ort(temel.map(l => l.h)) || 24;
   const sol = uzun.length ? ort(uzun.map(l => l.x0)) : c.width * .15;
   const sag = uzun.length ? uzun.map(l => l.x1).sort((a, b) => a - b)[Math.floor(uzun.length * .8)] : c.width * .85;
-  for (const l of L) { // sütun dışına taşan kısa lekeler
-    while (l.g.length > 1 && l.g[0].b.x1 < sol - oh * .25 && l.g[0].t.length < 4) l.g.shift();
-    while (l.g.length > 1 && l.g.at(-1).b.x0 > sag + oh * .5 && l.g.at(-1).t.length < 4) l.g.pop();
+  // sütun dışına taşan kısa lekeler; güvenle okunan ve satıra bitişik kelime (madde numarası, "The" gibi) leke değildir
+  const leke = (x, ara) => x.t.length < 4 && (x.g < 80 || ara > oh * 3);
+  for (const l of L) {
+    while (l.g.length > 1 && l.g[0].b.x1 < sol - oh * .25 && leke(l.g[0], l.g[1].b.x0 - l.g[0].b.x1)) l.g.shift();
+    while (l.g.length > 1 && l.g.at(-1).b.x0 > sag + oh * .5 && leke(l.g.at(-1), l.g.at(-1).b.x0 - l.g.at(-2).b.x1)) l.g.pop();
     olc(l); if (l.h < oh * 1.3) l.h = oh;
   }
-  L = L.filter(l => !(l.n < 4 && (l.x1 < sol - oh * .3 || l.x0 > sag + oh)));
+  L = L.filter(l => !(l.n < 4 && l.gv < 80 && (l.x1 < sol - oh * .3 || l.x0 > sag + oh)));
 
   // yazı kutularının dışında kalan mürekkep = çizim
   const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data, O = 4;
   const sw = Math.ceil(W / O), sh = Math.ceil(H / O), M = new Uint8Array(sw * sh);
   const acik = l => l.g.some((x, i) => i && x.b.x0 - l.g[i - 1].b.x1 > oh * 2.2); // kelimeleri aralıklı satır: tablo ya da şema etiketi
-  const duz = l => !acik(l) && l.n > 28 && l.gv > 72 && l.x1 - l.x0 > (sag - sol) * .55;
+  const duz = l => !acik(l) && ((l.n > 28 && l.gv > 72 && l.x1 - l.x0 > (sag - sol) * .55) || (l.gv > 78 && l.g.filter(x => /^[(“"‘']?[a-z]/.test(x.t)).length > 2)); // uzun satır ya da en az üç küçük harfli kelime (diyalog)
   for (const l of L) for (const x of l.g) if ((x.g > 55 && x.t.length > 1) || duz(l)) {
     const a = Math.max(0, Math.floor((x.b.x0 - 8) / O)), b = Math.min(sw, Math.ceil((x.b.x1 + 8) / O));
     for (let y = Math.max(0, Math.floor((x.b.y0 - 8) / O)); y <= (x.b.y1 + 8) / O && y < sh; y++) M.fill(1, y * sw + a, y * sw + b);
@@ -75,6 +79,6 @@ function taramaDuzenle(c, data) {
     r.k = { x: x0, y: k.y, w: x1 - x0, h: k.h }; res.push(r);
   }
   const orta = l => (l.y0 + l.y1) / 2;
-  L = L.filter(l => !res.some(r => orta(l) > r.y && orta(l) < r.e) && (l.gv > 45 || l.n > 20)).sort((p, q) => p.y0 - q.y0);
+  L = L.filter(l => !res.some(r => orta(l) > r.y && orta(l) < r.e) && (l.gv > 45 || l.n > 20 || l.g.some(x => x.g > 60 && /[A-Za-z]{2}/.test(x.t)) || (l.gv > 35 && l.x0 > sol - oh && l.x1 < sag + oh * 2))).sort((p, q) => p.y0 - q.y0);
   return { res, L: L.map(l => ({ x0: l.x0, x1: l.x1, y0: l.y0, y1: l.y1, h: l.h, r: [[l.g.map((x, i) => i && x.t === '|' ? 'I' : x.t).join(' '), '']] })) };
 }

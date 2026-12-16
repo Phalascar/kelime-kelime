@@ -53,6 +53,7 @@ body[data-e=kitap] #kitap,body[data-e=oku] #oku,body[data-e=defter] #defter,body
 .kt .sirt{width:46px;height:62px;border-radius:3px 6px 6px 3px;background:#17160f;color:var(--sari);font:700 24px/62px var(--yazi);text-align:center;flex:none;box-shadow:inset 5px 0 0 rgba(255,255,255,.14)}
 .kt b{display:block;font:600 18px/1.25 var(--yazi);overflow-wrap:anywhere}
 .kt .orta{flex:1}
+.hz{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-4px 0 14px 60px}.hz .dugme{min-height:44px;padding:0 14px;font-size:15px}
 .cubuk{height:6px;border-radius:3px;background:var(--cizgi);margin-top:8px;overflow:hidden}.cubuk i{display:block;height:100%;background:var(--mavi)}
 .adim{padding-left:22px;margin:0}.adim li{margin:8px 0}
 /* okuma */
@@ -63,14 +64,18 @@ body[data-e=oku] #oust{display:flex}
 #oilk{height:3px;background:var(--mavi);width:0;position:relative;display:none}body[data-e=oku] #oilk{display:block}
 #oku{-webkit-user-select:text;user-select:text}
 #metin,#deneme,.perde{cursor:pointer}
-#metin{max-width:38em;margin:0 auto;padding:8px 22px 30px;font:400 var(--boy)/var(--ara) var(--yazi);overflow-wrap:break-word;hyphens:manual}
-.sy{padding-top:6px}
-.no{display:flex;align-items:center;gap:10px;margin:22px 0 14px;font:500 13px/1.3 var(--ui);color:var(--soluk);-webkit-user-select:none;user-select:none}
+body[data-e=oku] #oku{display:flex;flex-direction:column;overflow:hidden}
+#pencere{flex:1;min-height:0;overflow:hidden;touch-action:pan-y pinch-zoom;transition:transform .18s}
+#metin{height:var(--yuk);width:var(--gen);margin:0 var(--pay);padding:16px 0 4px;column-width:var(--gen);column-gap:calc(var(--pay)*2);column-fill:auto;font:400 var(--boy)/var(--ara) var(--yazi);overflow-wrap:break-word;hyphens:manual;transition:transform .24s cubic-bezier(.2,.7,.3,1)}
+#metin.tek{columns:auto;height:auto;width:auto;margin:0;padding:20px 22px}
+#cevir{display:flex;align-items:center;justify-content:space-between;padding:4px 12px 8px}#cevir button{width:76px;height:44px;border-radius:10px;background:var(--yuz);display:grid;place-items:center}#cevir button:disabled{opacity:.35}
+#nok{display:flex;gap:7px;font-size:14px;color:var(--soluk)}#nok i{width:8px;height:8px;border-radius:50%;background:var(--cizgi)}#nok i.d{background:var(--mavi)}
+.no{display:flex;align-items:center;gap:10px;margin:0 0 14px;break-inside:avoid;font:500 13px/1.3 var(--ui);color:var(--soluk);-webkit-user-select:none;user-select:none}
 .no::before,.no::after{content:"";flex:1;height:1px;background:var(--cizgi)}
 .no button{padding:6px 10px;border-radius:8px;background:var(--yuz);min-height:32px;max-width:75%}
-.sy p{margin:0 0 .85em}.sy p.k{margin-left:1.1em}
-.sy h3{font:700 1.14em/1.3 var(--yazi);margin:1.3em 0 .55em;text-wrap:balance}
-.sy img{display:block;max-width:100%;margin:1em auto;border-radius:4px;background:#fff}
+.sy p{margin:0 0 .85em;orphans:2;widows:2}.sy p.k{margin-left:1.1em}
+.sy h3{font:700 1.14em/1.3 var(--yazi);margin:1.1em 0 .55em;text-wrap:balance;break-after:avoid;break-inside:avoid}.sy h3.yeni{break-before:column;margin-top:0}.sy .no+h3{margin-top:.4em}
+.sy img{display:block;max-width:100%;max-height:calc(var(--yuk) - 96px);margin:0 auto 1em;break-inside:avoid;border-radius:4px;background:#fff}
 .bekle{display:flex;gap:12px;align-items:center;justify-content:center;padding:34px 0;font:500 15px/1.4 var(--ui);color:var(--soluk);text-align:center}
 .don{width:22px;height:22px;border:3px solid var(--cizgi);border-top-color:var(--mavi);border-radius:50%;animation:d 1s linear infinite;flex:none}@keyframes d{to{transform:rotate(1turn)}}
 ::highlight(defter){background-color:var(--isaret)}
@@ -116,7 +121,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--mavi)}
 <div id="app">
 <header id="oust"><button class="simge" data-git="kitap" aria-label="Kitaplığa dön"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button id="oad" aria-label="Sayfaya git"></button><button class="simge" id="bara" aria-label="Kitapta ara"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="simge" id="bayar" aria-label="Yazı ayarları"><svg viewBox="0 0 24 24"><path d="M3 18L8 6l5 12M4.8 14h6.4M15 18l3-7.5L21 18M16 15.5h4"/></svg></button></header>
 <div id="oilk"></div>
-<main id="kitap" class="ekran"></main><main id="oku" class="ekran"><div id="metin"></div></main><main id="defter" class="ekran"></main><main id="tekrar" class="ekran"></main>
+<main id="kitap" class="ekran"></main><main id="oku" class="ekran"><div id="pencere"><div id="metin"></div></div><div id="cevir"><button data-cev="-1" aria-label="Önceki sayfa"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><span id="nok" role="img"></span><button data-cev="1" aria-label="Sonraki sayfa"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div></main><main id="defter" class="ekran"></main><main id="tekrar" class="ekran"></main>
 <nav id="sekme" aria-label="Bölümler"><button data-git="oku"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg>Oku</button><button data-git="defter"><svg viewBox="0 0 24 24"><path d="M6 3h12v18H6zM3.500 7.500H8M3.500 12H8M3.500 16.500H8M11.500 8h3.500M11.500 12h3.500"/></svg>Defter</button><button data-git="tekrar"><svg viewBox="0 0 24 24"><path d="M7 7h13v13H7zM4 16V4h12"/></svg>Tekrar<span class="rozet" id="rozet" hidden></span></button></nav>
 </div>
 <input type="file" id="dosya" accept="application/pdf,.pdf,.txt,text/plain" class="sr" tabindex="-1" aria-label="Kitap dosyası seç">

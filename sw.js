@@ -1,5 +1,5 @@
 /* İnternetsiz çalışma. Sürüm damgalarını paketle.mjs yazar. */
-const APP = 'kk-app-d64cec4c65', VERI = 'kk-veri-c86590653a';
+const APP = 'kk-app-feba09dbf1', VERI = 'kk-veri-c86590653a';
 const DOSYA = ["./","uygulama.js","kok.js","metin.js","tarama.js","app.js","pdf-isci.js","ocr-isci.js","manifest.webmanifest","simge-180.png","simge-192.png","simge-512.png","simge-maske-512.png"];
 const BUYUK = /\/(sozluk\.json|eng\.traineddata\.gz)$/;
 const DIS = /^https:\/\/(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;

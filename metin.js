@@ -1,5 +1,5 @@
 /* PDF sayfasını okunur paragraflara çevirir. Kelimelere dokunmaz; yalnızca satırları birleştirir. */
-const SURUM = 8;
+const SURUM = 9;
 const LIG = { 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st' };
 const ligat = s => s.replace(/[ﬁﬂﬀﬃﬄﬅﬆ]/g, c => LIG[c]).replace(/ /g, ' ');
 const ort = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };

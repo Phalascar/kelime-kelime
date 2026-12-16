@@ -12,9 +12,10 @@ Telefonda İngilizce kitap okumak için bir uygulama. Kendi PDF kitabını açar
 
 ## Neler yapar
 
-- PDF'in yazısını telefon ekranına göre yeniden dizer. Yazı boyu, satır aralığı, renk ve harf ayarlanır, kaldığın yer saklanır.
+- PDF'in yazısını telefon ekranına göre yeniden dizer, metni değiştirmez. Sayfalar yana kaydırarak ya da oklarla çevrilir. Yazı boyu, satır aralığı, renk ve harf ayarlanır, kaldığın yer saklanır.
 - Dokunduğun kelimenin kökünü bulup Türkçesini gösterir. "Figure out" gibi öbekleri tanır.
 - Taranmış (resim) sayfaların yazısını telefonda tanır. Harf hatası olabilir; sayfa numarasına dokununca sayfanın aslı açılır.
+- Taranmış kitabın bütün sayfalarını önceden hazırlar ("Tamamını hazırla"), sonra sayfalar beklemeden açılır.
 - Defterdeki kelimeler metinde sarı görünür. Kart ve dört şıklı test vardır; bildiklerin seyrek, bilemediklerin sık sorulur.
 - Defterin yedeği dosya olarak alınır ve geri yüklenir.
 
