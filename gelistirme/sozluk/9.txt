@@ -1,0 +1,17 @@
+screening=film gösterimi; ön eleme
+training=eğitim; antrenman
+directing=yönetmenlik; yönetme
+lighting=ışıklandırma, aydınlatma
+editing=kurgu (film); düzeltme, redaksiyon
+timing=zamanlama
+pacing=tempo, ritim ayarı
+staging=sahneleme
+killing=öldürme, cinayet
+longing=özlem, hasret
+reading=okuma; yorum, anlayış
+blocking=sahnede oyuncuların yerleşimi; engelleme
+dying=ölmek üzere olan; ölme
+turning=dönüş, dönme
+outing=gezinti
+pitching=(film) fikrini yapımcıya anlatıp satmaya çalışma; fırlatma
+shooting=film çekimi; ateş etme, vurulma
